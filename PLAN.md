@@ -141,9 +141,9 @@ Claves JSON serializadas con kotlinx.serialization:
 ## 8. Fases de implementación
 
 1. **Setup**: proyecto Android/Wear OS en Android Studio, emulador, tema Wear M3, navegación, Horologist. ✅ pantalla vacía navegando.
-2. **Data layer**: client de Yahoo (chart endpoint), modelos, `QuotesRepository` con caché + tests de parseo.
-3. **Config local**: `ConfigRepository` (stocks + LTRP) sobre DataStore + tests.
-4. **Home con stocks**: tarjetas, sparkline intradía, refresh (open/manual/timer), estados loading/error/stale.
+2. **Data layer**: client de Yahoo (chart endpoint), modelos, `QuotesRepository` con caché + tests de parseo. ✅
+3. **Config local**: `ConfigRepository` (stocks + LTRP) sobre DataStore + tests. ✅
+4. **Home con stocks**: tarjetas, sparkline intradía, refresh (open/manual/timer), estados loading/error/stale. ✅
 5. **LTRP**: `LtrpCalculator` + unit tests, tarjeta LTRP con acumulado + gráfico de 60 cierres.
 6. **Settings**: CRUD de símbolos y de asignaciones LTRP.
 7. **Pulido**: empty states, a11y (títulos de contenido), batería (cancelar timers en background), icono/launcher, versión para el reloj físico.
@@ -158,4 +158,5 @@ Claves JSON serializadas con kotlinx.serialization:
 | Mercados cerrados / pre-market sin serie intradía | Usar `chartPreviousClose` como referencia y mostrar badge "market closed" |
 | Pantalla chica = datos densos | Priorizar precio y %; sparkline como apoyo, sin ejes ni leyendas |
 | Batería con refresh automático | Timer solo en foreground, 5 min, requests agrupadas en paralelo |
+| Config y caché de quotes comparten un DataStore: cada escritura de caché re-emite `config.instruments` | El refresh solo se dispara ante un cambio real de la watchlist (`list != instruments`), más dedupe de la corrida en vuelo; cubierto por test de regresión |
 | Supuestos de la fórmula LTRP (fecha de devengo, nominal 1:1) | Aislados en `LtrpCalculator` con constants configurables para ajustar fácil |

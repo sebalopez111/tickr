@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
+        android:name=".TickrApplication"
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher_tickr"
         android:roundIcon="@drawable/ic_launcher_tickr"
