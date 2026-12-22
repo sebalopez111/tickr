@@ -1,8 +1,6 @@
 package com.tickr.watch.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,6 +26,7 @@ import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.Text
 import com.tickr.watch.domain.model.Quote
+import com.tickr.watch.ui.components.ActionRow
 import com.tickr.watch.ui.components.Sparkline
 import com.tickr.watch.ui.theme.TickrColors
 
@@ -92,16 +90,28 @@ fun HomeScreen(
 
 @Composable
 private fun HomeHeader(state: HomeUiState) {
-    Row(
+    Box(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        contentAlignment = Alignment.Center,
     ) {
-        Text("TICKR", color = TickrColors.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        if (state.refreshing) {
-            CircularProgressIndicator(Modifier.size(14.dp))
-        } else if (state.stale) {
-            Text("STALE", color = TickrColors.ltrp, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "TICKR",
+            color = TickrColors.accent,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            maxLines = 1,
+        )
+        when {
+            state.refreshing ->
+                CircularProgressIndicator(Modifier.size(14.dp).align(Alignment.CenterEnd))
+            state.stale ->
+                Text(
+                    "STALE",
+                    color = TickrColors.ltrp,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
         }
     }
 }
@@ -148,30 +158,10 @@ private fun StatusCard(message: String, color: Color) {
 }
 
 @Composable
-private fun ActionRow(label: String, enabled: Boolean, onClick: () -> Unit) {
-    Text(
-        label,
-        color = if (enabled) TickrColors.accent else TickrColors.neutral,
-        fontSize = 12.sp,
-        textAlign = TextAlign.Center,
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(TickrColors.card, RoundedCornerShape(24.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                enabled = enabled,
-                onClick = onClick,
-            )
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-    )
-}
-
 /**
  * LTRP summary card, pinned at the top of the list. No detail screen by design: the
- * accumulated value, the 60-session average behind it, and the evolution chart.
+ * next-year payment value, the 60-session average behind it, and the evolution chart.
  */
-@Composable
 private fun LtrpCard(state: HomeUiState) {
     val snapshot = state.ltrp
     Column(
@@ -213,7 +203,7 @@ private fun LtrpCard(state: HomeUiState) {
                 maxLines = 1,
             )
             Text(
-                text = snapshot?.let { "${it.installments} installments" } ?: "",
+                text = snapshot?.let { "next year · ${it.installments} installments" } ?: "",
                 color = TickrColors.neutral,
                 fontSize = 10.sp,
                 maxLines = 1,

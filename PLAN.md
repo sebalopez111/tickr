@@ -28,24 +28,24 @@ Por cada **año de asignación** `Y` se cargan dos valores en la config:
 - `P_Y` = precio de MELI al momento del otorgamiento (USD)
 
 ```
-acciones_Y        = 0.5 × A_Y / P_Y            # 50% convertido en acciones al otorgar
-cuotas_devengadas = clamp(año_actual − Y, 0, 6) # empieza a pagar en Y+1, una por año
+acciones_Y                 = 0.5 × A_Y / P_Y
+cuota_incluida_pago_siguiente = 1 si Y ∈ [año_actual−6, año_actual], si no 0
 
 valor_cuota(i, avg60) = 0.65 × [ 0.5 × (A_Y / 6)          # 50% a valor nominal
                                + (acciones_Y / 6) × avg60 ] # 50% ajustado a MELI
 
-Acumulado (hoy) = Σ_Y  Σ_{i=1..cuotas_devengadas(Y)}  valor_cuota(i, avg60)
+Pago próximo año = Σ_Y cuota_incluida_pago_siguiente(Y) × valor_cuota(avg60)
 ```
 
 Donde **`avg60`** = promedio de los **últimos 60 cierres diarios** de MELI (solo días de trading).
 
 Notas:
 - El **×0.65 (impuestos)** se aplica al resultado de cada cuota (a ambas mitades).
-- Solo se acumulan las **cuotas ya devengadas** hasta la fecha; las futuras no entran en el total.
-- Supuestos a validar en la primera corrida: el valor nominal de la mitad nominal es 1:1 en USD, y una cuota devenga el 1 de enero del año siguiente al otorgamiento.
+- Los grants se pagan a año vencido: el pago del año siguiente incluye una cuota de cada grant de los siete años hasta el año actual (por ejemplo, el pago de 2027 incluye grants de 2020 a 2026).
+- La cuota de cada grant conserva el divisor 6 en ambas mitades.
 
 ### Gráfico de la tarjeta LTRP
-Eje X = últimos 60 cierres de MELI · Eje Y = **acumulado recalculado** con el `avg60` corrido hasta ese cierre. Es decir, para cada cierre `c_t` se computa `avg60_t = media(c_{t−59..t})` y se evalúa la fórmula de acumulado con ese valor → se ve la evolución del valor del bono.
+Eje X = últimos 60 cierres de MELI · Eje Y = **pago del próximo año recalculado** con el `avg60` corrido hasta ese cierre. Es decir, para cada cierre `c_t` se computa `avg60_t = media(c_{t−59..t})` y se evalúa la fórmula del pago con ese valor → se ve la evolución del valor del bono.
 Para poder calcular `avg60` en el primer punto de la ventana se pide histórico de **~6 meses** (`range=6mo&interval=1d`).
 
 ---

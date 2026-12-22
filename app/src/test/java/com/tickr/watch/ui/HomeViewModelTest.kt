@@ -375,8 +375,8 @@ class HomeViewModelTest {
             assertNotNull(ltrp)
             assertEquals(1, vm.state.value.grantCount)
             assertEquals(listOf("MELI"), api.historyRequests)
-            // 2026 − 2022 = 4 installments, each 0.65 × (10_000 + 10 × avg60).
-            assertEquals(4, ltrp!!.installments)
+            // Only the grant's 2027 installment is included.
+            assertEquals(1, ltrp!!.installments)
             assertTrue(ltrp.total > 0.0)
             assertEquals(60, ltrp.evolution.size)
             assertFalse("fresh network data", ltrp.stale)

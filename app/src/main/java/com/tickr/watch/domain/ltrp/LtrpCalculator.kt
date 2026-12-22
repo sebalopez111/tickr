@@ -14,20 +14,21 @@ import com.tickr.watch.domain.model.LtrpSnapshot
  *
  * ```
  * shares_Y           = 0.5 × A_Y / P_Y              # equity half converted at grant
- * accrued_Y          = clamp(currentYear − Y, 0, 6)  # first payment in Y+1, one per year
+ * dueNextYear_Y      = 1 when Y is in currentYear−6..currentYear, otherwise 0
  *
  * installment_Y(avg) = 0.65 × [ 0.5 × (A_Y / 6)          # nominal half, 1:1 in USD
  *                             + (shares_Y / 6) × avg ]     # equity half, indexed to MELI
  *
- * total              = Σ_Y accrued_Y × installment_Y(avg60)
+ * total              = Σ_Y dueNextYear_Y × installment_Y(avg60)
  * ```
  *
  * The `×0.65` (taxes) applies to the result of an installment, i.e. to both halves.
- * Only accrued installments count: future ones never enter the total.
+ * The next calendar year's payment includes one installment from each grant year in the
+ * seven-year period ending in the current year.
  */
 object LtrpCalculator {
 
-    /** Number of annual installments per grant. */
+    /** Divisor used to calculate each grant's installment. */
     const val INSTALLMENTS = 6
 
     /** Tax factor applied to each installment. */
@@ -45,9 +46,13 @@ object LtrpCalculator {
     /** MELI shares acquired with the equity half of [grant]. */
     fun shares(grant: LtrpGrant): Double = EQUITY_FRACTION * grant.amount / grant.grantPrice
 
-    /** Installments already accrued: payments start the year after the grant, six total. */
-    fun installments(grant: LtrpGrant, currentYear: Int): Int =
-        (currentYear - grant.year).coerceIn(0, INSTALLMENTS)
+    /** Whether [grant] contributes to the payment due in the calendar year after [currentYear]. */
+    fun installmentsDueNextYear(grant: LtrpGrant, currentYear: Int): Int {
+        val grantYear = grant.year.toLong()
+        val latestGrantYear = currentYear.toLong()
+        val earliestGrantYear = latestGrantYear - INSTALLMENTS
+        return if (grantYear in earliestGrantYear..latestGrantYear) 1 else 0
+    }
 
     /** Value of a single installment of [grant] at a given 60-session average. */
     fun installmentValue(grant: LtrpGrant, avg60: Double): Double {
@@ -56,10 +61,10 @@ object LtrpCalculator {
         return TAX_FACTOR * (nominal + equity)
     }
 
-    /** Accumulated value of every accrued installment across all [grants]. */
-    fun accumulated(grants: List<LtrpGrant>, currentYear: Int, avg60: Double): Double =
+    /** Value of the installments due next calendar year across all [grants]. */
+    fun nextYearValue(grants: List<LtrpGrant>, currentYear: Int, avg60: Double): Double =
         grants.sumOf { grant ->
-            installments(grant, currentYear) * installmentValue(grant, avg60)
+            installmentsDueNextYear(grant, currentYear) * installmentValue(grant, avg60)
         }
 
     /** Average of the last [WINDOW] closes, or null when history is not long enough. */
@@ -82,7 +87,7 @@ object LtrpCalculator {
         val first = (closes.size - WINDOW).coerceAtLeast(WINDOW - 1)
         return (first until closes.size).map { index ->
             val window = closes.subList(index - WINDOW + 1, index + 1).map { it.close }
-            LtrpPoint(closes[index].epochSeconds, accumulated(grants, currentYear, window.average()))
+            LtrpPoint(closes[index].epochSeconds, nextYearValue(grants, currentYear, window.average()))
         }
     }
 
@@ -100,11 +105,11 @@ object LtrpCalculator {
         if (grants.isEmpty()) return null
         val avg60 = average60(history) ?: return null
         return LtrpSnapshot(
-            total = accumulated(grants, currentYear, avg60),
+            total = nextYearValue(grants, currentYear, avg60),
             avg60 = avg60,
             grants = grants.map { grant ->
-                val accrued = installments(grant, currentYear)
-                LtrpGrantValue(grant, accrued, accrued * installmentValue(grant, avg60))
+                val dueNextYear = installmentsDueNextYear(grant, currentYear)
+                LtrpGrantValue(grant, dueNextYear, dueNextYear * installmentValue(grant, avg60))
             },
             evolution = evolution(grants, currentYear, history),
             stale = stale,

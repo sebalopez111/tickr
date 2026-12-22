@@ -195,9 +195,9 @@ class LtrpRepositoryTest {
     }
 
     @Test
-    fun `a grant from the current year is worth zero but still renders`() = runBlocking {
-        val current = listOf(LtrpGrant(year = 2026, amount = 120_000.0, grantPrice = 1_000.0))
-        val snapshot = repo().snapshot(current)!!
+    fun `a grant from the next year is worth zero but still renders`() = runBlocking {
+        val nextYear = listOf(LtrpGrant(year = 2027, amount = 120_000.0, grantPrice = 1_000.0))
+        val snapshot = repo().snapshot(nextYear)!!
 
         assertEquals(0, snapshot.installments)
         assertEquals(0.0, snapshot.total, 1e-9)

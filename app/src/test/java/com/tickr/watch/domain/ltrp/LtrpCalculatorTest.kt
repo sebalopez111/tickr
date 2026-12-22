@@ -39,23 +39,17 @@ class LtrpCalculatorTest {
     // -- Accrual ------------------------------------------------------------
 
     @Test
-    fun `installments start the year after the grant`() {
-        assertEquals(0, c.installments(grant2022, 2022))
-        assertEquals(1, c.installments(grant2022, 2023))
-        assertEquals(4, c.installments(grant2022, 2026))
+    fun `next year payment includes grants from the preceding seven grant years`() {
+        assertEquals(0, c.installmentsDueNextYear(LtrpGrant(2019, 120_000.0, 1_000.0), 2026))
+        assertEquals(1, c.installmentsDueNextYear(LtrpGrant(2020, 120_000.0, 1_000.0), 2026))
+        assertEquals(1, c.installmentsDueNextYear(LtrpGrant(2026, 120_000.0, 1_000.0), 2026))
+        assertEquals(0, c.installmentsDueNextYear(LtrpGrant(2027, 120_000.0, 1_000.0), 2026))
     }
 
     @Test
-    fun `installments stop at six no matter how much time passes`() {
-        assertEquals(6, c.installments(grant2022, 2028))
-        assertEquals(6, c.installments(grant2022, 2029))
-        assertEquals(6, c.installments(grant2022, 2100))
-    }
-
-    @Test
-    fun `a grant from the current or a future year accrues nothing`() {
-        assertEquals(0, c.installments(grant2022, 2022))
-        assertEquals(0, c.installments(LtrpGrant(2030, 100_000.0, 500.0), 2026))
+    fun `a grant from after next year is excluded`() {
+        assertEquals(0, c.installmentsDueNextYear(LtrpGrant(2027, 100_000.0, 500.0), 2026))
+        assertEquals(0, c.installmentsDueNextYear(LtrpGrant(2030, 100_000.0, 500.0), 2026))
     }
 
     // -- Installment value --------------------------------------------------
@@ -87,25 +81,28 @@ class LtrpCalculatorTest {
     // -- Accumulated --------------------------------------------------------
 
     @Test
-    fun `accumulated counts only the accrued installments`() {
-        assertEquals(0.0, c.accumulated(listOf(grant2022), 2022, 2_000.0), 1e-9)
-        assertEquals(19_500.0, c.accumulated(listOf(grant2022), 2023, 2_000.0), 1e-6)
-        assertEquals(4 * 19_500.0, c.accumulated(listOf(grant2022), 2026, 2_000.0), 1e-6)
-        // Beyond the six-year horizon the total must not keep growing.
-        assertEquals(6 * 19_500.0, c.accumulated(listOf(grant2022), 2035, 2_000.0), 1e-6)
+    fun `next year value includes one due installment and excludes prior installments`() {
+        assertEquals(19_500.0, c.nextYearValue(listOf(grant2022), 2022, 2_000.0), 1e-6)
+        assertEquals(19_500.0, c.nextYearValue(listOf(grant2022), 2026, 2_000.0), 1e-6)
+        assertEquals(0.0, c.nextYearValue(listOf(grant2022), 2029, 2_000.0), 1e-9)
     }
 
     @Test
-    fun `accumulated sums every grant`() {
-        // grant2024: nominal 0.5 × 60_000 / 6 = 5_000, equity 60/6 × 2_000 = 20_000
-        //            → 0.65 × 25_000 = 16_250, accrued 2 → 32_500
-        val total = c.accumulated(listOf(grant2022, grant2024), 2026, 2_000.0)
-        assertEquals(4 * 19_500.0 + 2 * 16_250.0, total, 1e-6)
+    fun `2027 payment includes one installment from every grant year 2020 through 2026`() {
+        val grants = (2019..2027).map { LtrpGrant(it, 120_000.0, 1_000.0) }
+        assertEquals(7 * 19_500.0, c.nextYearValue(grants, 2026, 2_000.0), 1e-6)
+    }
+
+    @Test
+    fun `next year value sums one due installment from each eligible grant`() {
+        // Each grant contributes one installment, not all payments accrued so far.
+        val total = c.nextYearValue(listOf(grant2022, grant2024), 2026, 2_000.0)
+        assertEquals(19_500.0 + 16_250.0, total, 1e-6)
     }
 
     @Test
     fun `an empty grant list is worth nothing`() {
-        assertEquals(0.0, c.accumulated(emptyList(), 2026, 2_000.0), 1e-9)
+        assertEquals(0.0, c.nextYearValue(emptyList(), 2026, 2_000.0), 1e-9)
     }
 
     // -- avg60 --------------------------------------------------------------
@@ -153,7 +150,7 @@ class LtrpCalculatorTest {
         val points = c.evolution(grants, 2026, closes)
         val avg60 = c.average60(closes)!!
 
-        assertEquals(c.accumulated(grants, 2026, avg60), points.last().value, 1e-9)
+        assertEquals(c.nextYearValue(grants, 2026, avg60), points.last().value, 1e-9)
     }
 
     @Test
@@ -187,9 +184,9 @@ class LtrpCalculatorTest {
 
         assertEquals(2_000.0, snapshot.avg60, 1e-9)
         assertEquals(2, snapshot.grantCount)
-        assertEquals(4 + 2, snapshot.installments)
-        // 4 × 19_500 (grant 2022) + 2 × 16_250 (grant 2024).
-        assertEquals(4 * 19_500.0 + 2 * 16_250.0, snapshot.total, 1e-6)
+        assertEquals(2, snapshot.installments)
+        // One installment due next year for each grant.
+        assertEquals(19_500.0 + 16_250.0, snapshot.total, 1e-6)
         assertEquals(snapshot.total, snapshot.grants.sumOf { it.value }, 1e-6)
         assertEquals(60, snapshot.evolution.size)
         assertFalse(snapshot.stale)

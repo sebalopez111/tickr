@@ -49,15 +49,16 @@ fun Sparkline(
         val width = (size.width - 2 * inset).coerceAtLeast(1f)
         val height = (size.height - 2 * inset).coerceAtLeast(1f)
 
-        val min = values.min()
-        val max = values.max()
+        val reference = referenceValue?.takeIf { it.isFinite() }
+        val min = minOf(values.min(), reference ?: values.min())
+        val max = maxOf(values.max(), reference ?: values.max())
         val range = (max - min).takeIf { it > 0.0 } ?: 1.0
 
         fun yFor(value: Double): Float =
             (inset + height - ((value - min) / range) * height).toFloat()
 
         // Reference line (previous close) when it falls inside the visible range.
-        referenceValue?.takeIf { it in min..max }?.let { ref ->
+        reference?.let { ref ->
             drawLine(
                 color = Color(0x66FFFFFF),
                 start = Offset(inset, yFor(ref)),
