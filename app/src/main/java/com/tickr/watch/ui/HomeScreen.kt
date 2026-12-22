@@ -47,15 +47,15 @@ fun HomeScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         item { HomeHeader(state) }
+        item { LtrpCard(state) }
 
         when {
             // First load: nothing to show yet and a fetch is running.
             !state.hasData && state.refreshing -> item { LoadingCard() }
 
-            state.isEmpty -> item { EmptyCard(onSettings) }
+            state.isEmpty -> item { EmptyCard() }
 
             else -> {
-                item { LtrpCardPlaceholder() }
                 items(state.quotes.size, key = { state.quotes[it].symbol }) { index ->
                     InstrumentCard(state.quotes[index])
                 }
@@ -70,21 +70,21 @@ fun HomeScreen(
                         )
                     }
                 }
-                item {
-                    ActionRow(
-                        label = when {
-                            state.refreshing -> "Refreshing…"
-                            state.stale -> "Cached · ${timeText(state.fetchedAt)} — Retry"
-                            else -> "Refresh · ${timeText(state.fetchedAt)}"
-                        },
-                        enabled = !state.refreshing,
-                        onClick = onRefresh,
-                    )
-                }
             }
         }
 
-        if (!state.isEmpty) {
+        if (!(!state.hasData && state.refreshing)) {
+            item {
+                ActionRow(
+                    label = when {
+                        state.refreshing -> "Refreshing…"
+                        state.stale -> "Cached · ${timeText(state.fetchedAt)} — Retry"
+                        else -> "Refresh · ${timeText(state.fetchedAt)}"
+                    },
+                    enabled = !state.refreshing,
+                    onClick = onRefresh,
+                )
+            }
             item { ActionRow("Settings", enabled = true, onClick = onSettings) }
         }
     }
@@ -119,18 +119,17 @@ private fun LoadingCard() {
 }
 
 @Composable
-private fun EmptyCard(onSettings: () -> Unit) {
+private fun EmptyCard() {
     Column(
         Modifier
             .fillMaxWidth()
             .background(TickrColors.card, RoundedCornerShape(24.dp))
             .padding(horizontal = 16.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text("No instruments yet", color = Color.White, fontSize = 13.sp, textAlign = TextAlign.Center)
         Text("Add symbols in Settings", color = TickrColors.neutral, fontSize = 11.sp, textAlign = TextAlign.Center)
-        ActionRow("Open Settings", enabled = true, onClick = onSettings)
     }
 }
 
@@ -169,11 +168,12 @@ private fun ActionRow(label: String, enabled: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * Phase-5 placeholder: the real LTRP value comes from [com.tickr.watch.domain.ltrp].
- * Keeps the visual slot stable so the list does not jump when it lands.
+ * LTRP summary card, pinned at the top of the list. No detail screen by design: the
+ * accumulated value, the 60-session average behind it, and the evolution chart.
  */
 @Composable
-private fun LtrpCardPlaceholder() {
+private fun LtrpCard(state: HomeUiState) {
+    val snapshot = state.ltrp
     Column(
         Modifier
             .fillMaxWidth()
@@ -181,11 +181,62 @@ private fun LtrpCardPlaceholder() {
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text("LTRP", color = TickrColors.ltrp, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-        Text("—", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 26.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Awaiting config", color = TickrColors.neutral, fontSize = 10.sp, maxLines = 1)
-            Text("avg60 —", color = TickrColors.neutral, fontSize = 10.sp, maxLines = 1)
+            Text(
+                text = if (state.grantCount > 0) "LTRP · ${state.grantCount} grants" else "LTRP",
+                color = TickrColors.ltrp,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+            when {
+                state.ltrpLoading && snapshot == null ->
+                    CircularProgressIndicator(Modifier.size(12.dp))
+                snapshot?.stale == true ->
+                    Text("CACHED", color = TickrColors.ltrp, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        Text(
+            text = snapshot?.let { priceText(it.total) } ?: "—",
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = 26.sp,
+            maxLines = 1,
+        )
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                text = snapshot?.let { "avg60 ${priceText(it.avg60)}" } ?: "avg60 —",
+                color = TickrColors.neutral,
+                fontSize = 10.sp,
+                maxLines = 1,
+            )
+            Text(
+                text = snapshot?.let { "${it.installments} installments" } ?: "",
+                color = TickrColors.neutral,
+                fontSize = 10.sp,
+                maxLines = 1,
+                textAlign = TextAlign.End,
+            )
+        }
+
+        if (snapshot != null && snapshot.evolution.isNotEmpty()) {
+            Sparkline(
+                values = snapshot.evolution.map { it.value },
+                color = TickrColors.ltrp,
+                label = "LTRP evolution",
+            )
+        }
+
+        if (snapshot?.stale == true) {
+            Text(
+                "cached · ${timeText(snapshot.fetchedAt)}",
+                color = TickrColors.ltrp,
+                fontSize = 9.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -233,9 +284,10 @@ private fun InstrumentCard(quote: Quote) {
             }
         }
         Sparkline(
-            points = quote.points,
-            positive = (quote.change ?: 0.0) >= 0.0,
-            referencePrice = quote.previousClose,
+            values = quote.points.map { it.price },
+            color = TickrColors.trend(quote.change ?: 0.0),
+            referenceValue = quote.previousClose,
+            label = "Intraday chart",
         )
         if (quote.stale) {
             Text(

@@ -2,9 +2,12 @@ package com.tickr.watch.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tickr.watch.data.LtrpRepository
 import com.tickr.watch.data.QuotesRepository
 import com.tickr.watch.data.local.ConfigRepository
 import com.tickr.watch.domain.model.Instrument
+import com.tickr.watch.domain.model.LtrpGrant
+import com.tickr.watch.domain.model.LtrpSnapshot
 import com.tickr.watch.domain.model.Quote
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -27,6 +30,11 @@ data class HomeUiState(
     val failures: Map<String, String> = emptyMap(),
     /** Message for a total failure (no network and no cache). */
     val error: String? = null,
+    /** Configured LTRP grant count, known even while [ltrp] is still null. */
+    val grantCount: Int = 0,
+    /** Current LTRP valuation; null while loading, when no grant is configured, or on failure. */
+    val ltrp: LtrpSnapshot? = null,
+    val ltrpLoading: Boolean = false,
 ) {
     val isEmpty: Boolean get() = instruments.isEmpty()
     val hasData: Boolean get() = quotes.isNotEmpty()
@@ -48,6 +56,7 @@ data class HomeUiState(
 class HomeViewModel(
     private val config: ConfigRepository,
     private val quotes: QuotesRepository,
+    private val ltrpRepo: LtrpRepository,
     private val autoRefreshMs: Long = AUTO_REFRESH_MS,
     private val minRefreshGapMs: Long = MIN_REFRESH_GAP_MS,
     private val clock: () -> Long = System::currentTimeMillis,
@@ -57,14 +66,17 @@ class HomeViewModel(
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
     private var refreshJob: Job? = null
+    private var ltrpJob: Job? = null
     private var autoRefreshJob: Job? = null
     private var instruments: List<Instrument> = emptyList()
+    private var grants: List<LtrpGrant> = emptyList()
     /** Instrument set the in-flight refresh was started for (dedupe guard). */
     private var refreshingFor: List<Instrument> = emptyList()
     private var lastRefreshAt = 0L
     /** Only the newest refresh may write the completion state (avoids a stale write
      *  from a cancelled run clearing the flag of the run that replaced it). */
     private var refreshGeneration = 0
+    private var ltrpGeneration = 0
 
     init {
         viewModelScope.launch {
@@ -75,7 +87,22 @@ class HomeViewModel(
                 when {
                     list.isEmpty() -> clearWatchlist()
                     // A real watchlist change always fetches: a new symbol has no data yet.
-                    changed -> refresh()
+                    changed -> refreshQuotes()
+                }
+            }
+        }
+        viewModelScope.launch {
+            config.grants.collect { list ->
+                val changed = list != grants
+                grants = list
+                _state.update { it.copy(grantCount = list.size) }
+                when {
+                    // Grant edits invalidate the valuation shown so far.
+                    list.isEmpty() -> clearLtrp()
+                    changed -> {
+                        clearLtrp()
+                        refreshLtrp()
+                    }
                 }
             }
         }
@@ -94,11 +121,17 @@ class HomeViewModel(
         autoRefreshJob = null
     }
 
+    /** Refreshes quotes and the LTRP valuation together (open, button, timer). */
+    fun refresh(force: Boolean = false) {
+        refreshQuotes(force)
+        refreshLtrp(force)
+    }
+
     /**
      * Fetches every instrument. [force] restarts an in-flight run (manual refresh);
      * otherwise an identical run already in progress is left alone.
      */
-    fun refresh(force: Boolean = false) {
+    private fun refreshQuotes(force: Boolean = false) {
         val target = instruments
         if (target.isEmpty()) {
             refreshJob?.cancel()
@@ -131,6 +164,35 @@ class HomeViewModel(
                 )
             }
         }
+    }
+
+    /** Recomputes the LTRP card from MELI history. Independent of the stock watchlist. */
+    private fun refreshLtrp(force: Boolean = false) {
+        if (grants.isEmpty()) return
+        if (!force && ltrpJob?.isActive == true) return
+
+        ltrpJob?.cancel()
+        val target = grants
+        val generation = ++ltrpGeneration
+        _state.update { it.copy(ltrpLoading = true) }
+
+        ltrpJob = viewModelScope.launch {
+            val snapshot = ltrpRepo.snapshot(target, force)
+            if (generation != ltrpGeneration) return@launch
+            _state.update { current ->
+                current.copy(
+                    ltrpLoading = false,
+                    // Keep the last good valuation when an attempt yields nothing.
+                    ltrp = snapshot ?: current.ltrp,
+                )
+            }
+        }
+    }
+
+    private fun clearLtrp() {
+        ltrpJob?.cancel()
+        ltrpGeneration++
+        _state.update { it.copy(ltrp = null, ltrpLoading = false) }
     }
 
     private fun clearWatchlist() {

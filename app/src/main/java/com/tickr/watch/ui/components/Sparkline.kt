@@ -15,50 +15,49 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.tickr.watch.domain.model.PricePoint
-import com.tickr.watch.ui.theme.TickrColors
 
 /**
- * Intraday sparkline: line + soft gradient fill, colored by the day trend.
- * Flat series (single point or zero range) draw as a straight mid-line.
+ * Generic sparkline: line + soft gradient fill, plus an optional dashed reference line
+ * (previous close). Works for any already-ordered series — intraday prices or the LTRP
+ * evolution — so callers pick the color that matches their meaning.
+ *
+ * A single value draws as a dot; a flat series draws a straight mid-line.
  */
 @Composable
 fun Sparkline(
-    points: List<PricePoint>,
-    positive: Boolean,
+    values: List<Double>,
+    color: Color,
     modifier: Modifier = Modifier,
-    referencePrice: Double? = null,
+    referenceValue: Double? = null,
+    label: String = "chart",
 ) {
-    val lineColor = if (positive) TickrColors.gain else TickrColors.loss
     Canvas(
         modifier
             .fillMaxWidth()
             .height(30.dp)
             .semantics {
-                contentDescription = if (points.isEmpty()) {
-                    "No intraday data"
+                contentDescription = if (values.isEmpty()) {
+                    "No $label data"
                 } else {
-                    "Intraday chart, ${points.size} points, " +
-                        "from ${points.first().price} to ${points.last().price}"
+                    "$label, ${values.size} points, from ${values.min()} to ${values.max()}"
                 }
             },
     ) {
-        if (points.isEmpty()) return@Canvas
+        if (values.isEmpty()) return@Canvas
 
         val inset = 2.dp.toPx()
         val width = (size.width - 2 * inset).coerceAtLeast(1f)
         val height = (size.height - 2 * inset).coerceAtLeast(1f)
 
-        val prices = points.map { it.price }
-        val min = prices.min()
-        val max = prices.max()
+        val min = values.min()
+        val max = values.max()
         val range = (max - min).takeIf { it > 0.0 } ?: 1.0
 
         fun yFor(value: Double): Float =
             (inset + height - ((value - min) / range) * height).toFloat()
 
         // Reference line (previous close) when it falls inside the visible range.
-        referencePrice?.takeIf { it in min..max }?.let { ref ->
+        referenceValue?.takeIf { it in min..max }?.let { ref ->
             drawLine(
                 color = Color(0x66FFFFFF),
                 start = Offset(inset, yFor(ref)),
@@ -68,17 +67,17 @@ fun Sparkline(
             )
         }
 
-        val stepX = if (points.size > 1) width / (points.size - 1) else 0f
-        val line = Path()
-        points.forEachIndexed { index, point ->
-            val x = inset + index * stepX
-            val y = yFor(point.price)
-            if (index == 0) line.moveTo(x, y) else line.lineTo(x, y)
+        if (values.size == 1) {
+            drawCircle(color, radius = 2.5.dp.toPx(), center = Offset(inset, yFor(values[0])))
+            return@Canvas
         }
 
-        if (points.size == 1) {
-            drawCircle(lineColor, radius = 2.5.dp.toPx(), center = Offset(inset, yFor(points[0].price)))
-            return@Canvas
+        val stepX = width / (values.size - 1)
+        val line = Path()
+        values.forEachIndexed { index, value ->
+            val x = inset + index * stepX
+            val y = yFor(value)
+            if (index == 0) line.moveTo(x, y) else line.lineTo(x, y)
         }
 
         // Gradient fill under the line.
@@ -91,20 +90,20 @@ fun Sparkline(
         drawPath(
             path = fill,
             brush = Brush.verticalGradient(
-                colors = listOf(lineColor.copy(alpha = 0.35f), lineColor.copy(alpha = 0.02f)),
+                colors = listOf(color.copy(alpha = 0.35f), color.copy(alpha = 0.02f)),
             ),
         )
         drawPath(
             path = line,
-            color = lineColor,
+            color = color,
             style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
         )
 
         // Dot on the latest point.
         drawCircle(
-            color = lineColor,
+            color = color,
             radius = 2.5.dp.toPx(),
-            center = Offset(inset + width, yFor(points.last().price)),
+            center = Offset(inset + width, yFor(values.last())),
         )
     }
 }

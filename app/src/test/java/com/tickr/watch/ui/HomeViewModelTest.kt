@@ -3,8 +3,10 @@ package com.tickr.watch.ui
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import com.tickr.watch.data.LtrpRepository
 import com.tickr.watch.data.QuotesRepository
 import com.tickr.watch.data.local.ConfigRepository
+import com.tickr.watch.data.local.MeliHistoryCache
 import com.tickr.watch.data.local.QuotesCache
 import com.tickr.watch.data.remote.ChartEnvelopeDto
 import com.tickr.watch.data.remote.ChartMetaDto
@@ -14,6 +16,7 @@ import com.tickr.watch.data.remote.IndicatorsDto
 import com.tickr.watch.data.remote.QuoteBarsDto
 import com.tickr.watch.data.remote.YahooFinanceApi
 import com.tickr.watch.domain.model.Instrument
+import com.tickr.watch.domain.model.LtrpGrant
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +32,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -61,16 +65,43 @@ private fun success(symbol: String, price: Double) = ChartResponseDto(
 private class FakeYahoo(
     private val prices: Map<String, Double>,
     val failing: MutableSet<String> = mutableSetOf(),
+    private val daily: List<Double> = emptyList(),
 ) : YahooFinanceApi {
     val requested = mutableListOf<String>()
+    val historyRequests = mutableListOf<String>()
 
     override suspend fun chart(symbol: String, range: String, interval: String): ChartResponseDto {
+        if (range == "6mo") {
+            historyRequests += symbol
+            if (symbol in failing) throw IOException("network down for $symbol")
+            return dailyResponse(symbol, daily)
+        }
         requested += symbol
         if (symbol in failing) throw IOException("network down for $symbol")
         val price = prices[symbol] ?: error("unexpected symbol $symbol")
         return success(symbol, price)
     }
 }
+
+/** Daily-bar response used for the LTRP `range=6mo` request. */
+private fun dailyResponse(symbol: String, closes: List<Double>) = ChartResponseDto(
+    ChartEnvelopeDto(
+        result = listOf(
+            ChartResultDto(
+                meta = ChartMetaDto(
+                    symbol = symbol,
+                    regularMarketPrice = closes.lastOrNull(),
+                    chartPreviousClose = closes.lastOrNull(),
+                    longName = "$symbol Inc.",
+                    currency = "USD",
+                ),
+                timestamp = closes.indices.map { it + 1L },
+                indicators = IndicatorsDto(quote = listOf(QuoteBarsDto(close = closes))),
+            ),
+        ),
+        error = null,
+    ),
+)
 
 /**
  * Home screen behaviour: refresh on watchlist change, the foreground/background
@@ -96,6 +127,7 @@ class HomeViewModelTest {
     private lateinit var config: ConfigRepository
     private lateinit var api: FakeYahoo
     private lateinit var repo: QuotesRepository
+    private lateinit var ltrpRepo: LtrpRepository
 
     @Before
     fun setUp() {
@@ -107,8 +139,18 @@ class HomeViewModelTest {
             File(tmp.newFolder(), "tickr.preferences_pb")
         }
         config = ConfigRepository(store)
-        api = FakeYahoo(mapOf("MELI" to 1488.75, "AAPL" to 227.16))
+        api = FakeYahoo(
+            prices = mapOf("MELI" to 1488.75, "AAPL" to 227.16),
+            daily = (1..119).map { 1_000.0 + it },
+        )
         repo = QuotesRepository(api, QuotesCache(store), clock = { now })
+        ltrpRepo = LtrpRepository(
+            api = api,
+            cache = MeliHistoryCache(store),
+            clock = { now },
+            currentYear = { 2026 },
+            historyFreshMs = 0L, // every refresh really fetches, so tests can count calls
+        )
     }
 
     @After
@@ -123,6 +165,7 @@ class HomeViewModelTest {
     ): HomeViewModel = HomeViewModel(
         config = config,
         quotes = repo,
+        ltrpRepo = ltrpRepo,
         autoRefreshMs = autoRefreshMs,
         minRefreshGapMs = minRefreshGapMs,
         clock = { now },
@@ -307,4 +350,119 @@ class HomeViewModelTest {
         assertEquals(listOf(Instrument("MELI", "MercadoLibre")), reloaded)
         assertEquals(1, vm.state.value.instruments.size)
     }
+
+    // -- LTRP card ----------------------------------------------------------
+
+    @Test
+    fun `no grants means no valuation and no history fetch`() = runTest(dispatcher.scheduler) {
+        config.addInstrument("MELI", "MercadoLibre")
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        assertEquals(0, vm.state.value.grantCount)
+        assertNull(vm.state.value.ltrp)
+        assertTrue("must not fetch history without grants", api.historyRequests.isEmpty())
+    }
+
+    @Test
+    fun `grant configuration produces a valuation with an evolution chart`() =
+        runTest(dispatcher.scheduler) {
+            val vm = viewModel()
+            config.upsertGrant(LtrpGrant(year = 2022, amount = 120_000.0, grantPrice = 1_000.0))
+            advanceUntilIdle()
+
+            val ltrp = vm.state.value.ltrp
+            assertNotNull(ltrp)
+            assertEquals(1, vm.state.value.grantCount)
+            assertEquals(listOf("MELI"), api.historyRequests)
+            // 2026 − 2022 = 4 installments, each 0.65 × (10_000 + 10 × avg60).
+            assertEquals(4, ltrp!!.installments)
+            assertTrue(ltrp.total > 0.0)
+            assertEquals(60, ltrp.evolution.size)
+            assertFalse("fresh network data", ltrp.stale)
+            assertFalse(vm.state.value.ltrpLoading)
+        }
+
+    @Test
+    fun `grant edits invalidate and recompute the valuation`() = runTest(dispatcher.scheduler) {
+        val vm = viewModel()
+        config.upsertGrant(LtrpGrant(year = 2022, amount = 120_000.0, grantPrice = 1_000.0))
+        advanceUntilIdle()
+        val first = vm.state.value.ltrp!!.total
+
+        config.upsertGrant(LtrpGrant(year = 2024, amount = 60_000.0, grantPrice = 500.0))
+        advanceUntilIdle()
+
+        val second = vm.state.value.ltrp!!
+        assertEquals(2, second.grantCount)
+        assertTrue("a second grant must increase the total", second.total > first)
+        assertEquals(2, api.historyRequests.size)
+    }
+
+    @Test
+    fun `removing every grant clears the card`() = runTest(dispatcher.scheduler) {
+        val vm = viewModel()
+        config.upsertGrant(LtrpGrant(year = 2022, amount = 120_000.0, grantPrice = 1_000.0))
+        advanceUntilIdle()
+        assertNotNull(vm.state.value.ltrp)
+
+        config.removeGrant(2022)
+        advanceUntilIdle()
+
+        assertEquals(0, vm.state.value.grantCount)
+        assertNull(vm.state.value.ltrp)
+        assertFalse(vm.state.value.ltrpLoading)
+    }
+
+    @Test
+    fun `history fetches do not retrigger the stock refresh`() = runTest(dispatcher.scheduler) {
+        val vm = viewModel()
+        config.addInstrument("MELI", "MercadoLibre")
+        config.upsertGrant(LtrpGrant(year = 2022, amount = 120_000.0, grantPrice = 1_000.0))
+        advanceUntilIdle()
+
+        // The LTRP history write lands in the same DataStore and re-emits both config
+        // flows; neither may start another round of requests.
+        val quotes = api.requested.size
+        val history = api.historyRequests.size
+        advanceUntilIdle()
+
+        assertEquals(quotes, api.requested.size)
+        assertEquals(history, api.historyRequests.size)
+        assertTrue(!vm.state.value.refreshing)
+        assertFalse(vm.state.value.ltrpLoading)
+    }
+
+    @Test
+    fun `manual refresh re-fetches both quotes and history`() = runTest(dispatcher.scheduler) {
+        val vm = viewModel()
+        config.addInstrument("MELI", "MercadoLibre")
+        config.upsertGrant(LtrpGrant(year = 2022, amount = 120_000.0, grantPrice = 1_000.0))
+        advanceUntilIdle()
+        assertEquals(1, api.requested.size)
+        assertEquals(1, api.historyRequests.size)
+
+        vm.refresh(force = true)
+        advanceUntilIdle()
+
+        assertEquals(2, api.requested.size)
+        assertEquals(2, api.historyRequests.size)
+    }
+
+    @Test
+    fun `history failure keeps the last valuation instead of blanking the card`() =
+        runTest(dispatcher.scheduler) {
+            val vm = viewModel()
+            config.upsertGrant(LtrpGrant(year = 2022, amount = 120_000.0, grantPrice = 1_000.0))
+            advanceUntilIdle()
+            val good = vm.state.value.ltrp!!.total
+
+            api.failing += "MELI"
+            vm.refresh(force = true)
+            advanceUntilIdle()
+
+            val ltrp = vm.state.value.ltrp
+            assertNotNull("valuation must survive a failed refresh", ltrp)
+            assertEquals(good, ltrp!!.total, 1e-9)
+        }
 }

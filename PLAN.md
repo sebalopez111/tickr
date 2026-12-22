@@ -144,7 +144,7 @@ Claves JSON serializadas con kotlinx.serialization:
 2. **Data layer**: client de Yahoo (chart endpoint), modelos, `QuotesRepository` con caché + tests de parseo. ✅
 3. **Config local**: `ConfigRepository` (stocks + LTRP) sobre DataStore + tests. ✅
 4. **Home con stocks**: tarjetas, sparkline intradía, refresh (open/manual/timer), estados loading/error/stale. ✅
-5. **LTRP**: `LtrpCalculator` + unit tests, tarjeta LTRP con acumulado + gráfico de 60 cierres.
+5. **LTRP**: `LtrpCalculator` + unit tests, tarjeta LTRP con acumulado + gráfico de 60 cierres. ✅
 6. **Settings**: CRUD de símbolos y de asignaciones LTRP.
 7. **Pulido**: empty states, a11y (títulos de contenido), batería (cancelar timers en background), icono/launcher, versión para el reloj físico.
 

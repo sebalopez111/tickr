@@ -1,15 +1,16 @@
 package com.tickr.watch
 
 import android.content.Context
+import com.tickr.watch.domain.model.LtrpGrant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * Development-only watchlist seed so the UI can be exercised before the Settings CRUD
- * (Phase 6) exists. Runs at most once per install and only in debug builds; release
- * builds always start with an empty watchlist.
+ * Development-only seed (watchlist + sample LTRP grants) so the UI can be exercised
+ * before the Settings CRUD (Phase 6) exists. Runs at most once per install and only in
+ * debug builds; release builds always start empty.
  */
 object DebugSeed {
     private const val PREFS = "debug_seed"
@@ -26,6 +27,8 @@ object DebugSeed {
                 graph.config.addInstrument("MELI", "MercadoLibre")
                 graph.config.addInstrument("AAPL", "Apple")
                 graph.config.addInstrument("SPY", "S&P 500")
+                graph.config.upsertGrant(LtrpGrant(year = 2022, amount = 120_000.0, grantPrice = 600.0))
+                graph.config.upsertGrant(LtrpGrant(year = 2024, amount = 80_000.0, grantPrice = 1_700.0))
             }
         }
     }
